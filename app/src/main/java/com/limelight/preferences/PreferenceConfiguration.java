@@ -7,6 +7,7 @@ import android.os.Build;
 import android.preference.PreferenceManager;
 import android.view.Display;
 
+import com.limelight.BuildConfig;
 import com.limelight.FileLog;
 import com.limelight.nvstream.jni.MoonBridge;
 
@@ -724,7 +725,9 @@ public class PreferenceConfiguration {
         }
         else {
             // Use the new preference location
-            String resStr = prefs.getString(RESOLUTION_PREF_STRING, PreferenceConfiguration.DEFAULT_RESOLUTION);
+            String defaultRes = BuildConfig.RAYNEO_BUILD ? RES_1080P : PreferenceConfiguration.DEFAULT_RESOLUTION;
+            String defaultFps = BuildConfig.RAYNEO_BUILD ? "60" : PreferenceConfiguration.DEFAULT_FPS;
+            String resStr = prefs.getString(RESOLUTION_PREF_STRING, defaultRes);
 
             // Convert legacy resolution strings to the new style
             if (!resStr.contains("x")) {
@@ -734,7 +737,7 @@ public class PreferenceConfiguration {
 
             config.width = PreferenceConfiguration.getWidthFromResolutionString(resStr);
             config.height = PreferenceConfiguration.getHeightFromResolutionString(resStr);
-            config.fps = Integer.parseInt(prefs.getString(FPS_PREF_STRING, PreferenceConfiguration.DEFAULT_FPS));
+            config.fps = Integer.parseInt(prefs.getString(FPS_PREF_STRING, defaultFps));
         }
 
         if (!prefs.contains(SMALL_ICONS_PREF_STRING)) {
@@ -797,10 +800,10 @@ public class PreferenceConfiguration {
         config.enableGlRenderPath = prefs.getBoolean(ENABLE_GL_RENDER_PATH_PREF_STRING, DEFAULT_ENABLE_GL_RENDER_PATH);
         config.enableVrMode = prefs.getBoolean(ENABLE_VR_MODE_PREF_STRING, DEFAULT_ENABLE_VR_MODE);
         config.vrHeadLocked = prefs.getBoolean(VR_HEAD_LOCKED_PREF_STRING, DEFAULT_VR_HEAD_LOCKED);
-        config.vrDistance = prefs.getInt(VR_DISTANCE_PREF_STRING, DEFAULT_VR_DISTANCE);
-        config.vrScreenSize = prefs.getInt(VR_SCREEN_SIZE_PREF_STRING, DEFAULT_VR_SCREEN_SIZE);
+        config.vrDistance = prefs.getInt(VR_DISTANCE_PREF_STRING, BuildConfig.RAYNEO_BUILD ? 10 : DEFAULT_VR_DISTANCE);
+        config.vrScreenSize = prefs.getInt(VR_SCREEN_SIZE_PREF_STRING, BuildConfig.RAYNEO_BUILD ? 9 : DEFAULT_VR_SCREEN_SIZE);
         config.vrCurvature = prefs.getInt(VR_CURVATURE_PREF_STRING, DEFAULT_VR_CURVATURE);
-        String depthSource = prefs.getString(VR_DEPTH_SOURCE_PREF_STRING, DEFAULT_VR_DEPTH_SOURCE);
+        String depthSource = prefs.getString(VR_DEPTH_SOURCE_PREF_STRING, BuildConfig.RAYNEO_BUILD ? "off" : DEFAULT_VR_DEPTH_SOURCE);
         if (depthSource.equals("flat")) {
             config.vrDepthMode = 1;
         }
@@ -849,7 +852,10 @@ public class PreferenceConfiguration {
         config.vrPassthrough = prefs.getBoolean(VR_PASSTHROUGH_PREF_STRING, DEFAULT_VR_PASSTHROUGH);
         config.vrPointer = prefs.getBoolean(VR_POINTER_PREF_STRING, DEFAULT_VR_POINTER);
         config.vrGaze = prefs.getBoolean(VR_GAZE_PREF_STRING, DEFAULT_VR_GAZE);
-        config.vrHandTracking = prefs.getBoolean(VR_HAND_TRACKING_PREF_STRING, DEFAULT_VR_HAND_TRACKING);
+        // Native OpenXR hand tracking crashes RayNeo X3 Pro runtime 1.1.7.9; leave off in rayneo flavor.
+        config.vrHandTracking = BuildConfig.RAYNEO_BUILD
+                ? false
+                : prefs.getBoolean(VR_HAND_TRACKING_PREF_STRING, DEFAULT_VR_HAND_TRACKING);
         config.vrStereoSeparation = prefs.getInt(VR_SEPARATION_PREF_STRING, DEFAULT_VR_SEPARATION);
         config.vrDepthDebug = prefs.getBoolean(VR_DEPTH_DEBUG_PREF_STRING, DEFAULT_VR_DEPTH_DEBUG);
         config.vrInferenceCadence = prefs.getInt(VR_INFERENCE_CADENCE_PREF_STRING, DEFAULT_VR_INFERENCE_CADENCE);

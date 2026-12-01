@@ -18,6 +18,7 @@ import com.limelight.binding.video.MediaCodecDecoderRenderer;
 import com.limelight.binding.video.MediaCodecHelper;
 import com.limelight.binding.video.PerfOverlayListener;
 import com.limelight.binding.video.XrRenderer;
+import com.limelight.binding.video.rayneo.RayNeoXrRenderer;
 import com.limelight.nvstream.NvConnection;
 import com.limelight.nvstream.NvConnectionListener;
 import com.limelight.nvstream.StreamConfiguration;
@@ -261,6 +262,11 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         // Read the stream preferences
         prefConfig = PreferenceConfiguration.readPreferences(this);
         tombstonePrefs = Game.this.getSharedPreferences("DecoderTombstone", 0);
+
+        if (BuildConfig.RAYNEO_BUILD && prefConfig.enableVrMode) {
+            // RayNeo X3 Pro turns the optical display off after ~30 s without touch input.
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
 
         // Enter landscape unless we're on a square screen
         setPreferredOrientationForCurrentDisplay();
@@ -800,6 +806,11 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         // With Android native pointer capture, capture is lost when focus is lost,
         // so it must be requested again when focus is regained.
         inputCaptureProvider.onWindowFocusChanged(hasFocus);
+
+        RayNeoXrRenderer rayNeo = decoderRenderer != null ? decoderRenderer.getRayNeoXrRenderer() : null;
+        if (rayNeo != null) {
+            rayNeo.onWindowFocusChanged(hasFocus);
+        }
     }
 
     private boolean isRefreshRateEqualMatch(float refreshRate) {
@@ -1001,7 +1012,12 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             }
         }
 
-        if (prefConfig.stretchVideo || aspectRatioMatch) {
+        if (BuildConfig.RAYNEO_BUILD && prefConfig.enableVrMode) {
+            // Keep the Activity SurfaceView at full window size: RayNeo runtime 1.1.7.9
+            // presents OpenXR frames via eglSwapBuffers on this EGL window surface.
+            streamView.setDesiredAspectRatio(0);
+        }
+        else if (prefConfig.stretchVideo || aspectRatioMatch) {
             // Set the surface to the size of the video
             streamView.getHolder().setFixedSize(prefConfig.width, prefConfig.height);
         }
@@ -1140,7 +1156,23 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+
+        RayNeoXrRenderer rayNeo = decoderRenderer != null ? decoderRenderer.getRayNeoXrRenderer() : null;
+        if (rayNeo != null) {
+            rayNeo.onActivityResume();
+        }
+    }
+
+    @Override
     protected void onPause() {
+        RayNeoXrRenderer rayNeo = decoderRenderer != null ? decoderRenderer.getRayNeoXrRenderer() : null;
+        if (rayNeo != null) {
+            // Stop drawing and release XR/EGL/vendor binding immediately on pause.
+            rayNeo.onActivityPause();
+        }
+
         if (isFinishing()) {
             // Stop any further input device notifications before we lose focus (and pointer capture)
             if (controllerHandler != null) {
@@ -1152,6 +1184,17 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         }
 
         super.onPause();
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (BuildConfig.RAYNEO_BUILD && prefConfig != null && prefConfig.enableVrMode) {
+            RayNeoXrRenderer rayNeo = decoderRenderer != null ? decoderRenderer.getRayNeoXrRenderer() : null;
+            if (rayNeo != null && rayNeo.onTouchEvent(ev)) {
+                return true;
+            }
+        }
+        return super.dispatchTouchEvent(ev);
     }
 
     @Override
@@ -1326,6 +1369,45 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                         }
                         break;
 
+                    // RayNeo AR desktop manual controls (width, distance, recenter)
+                    case KeyEvent.KEYCODE_R: {
+                        RayNeoXrRenderer rayNeo = decoderRenderer != null ? decoderRenderer.getRayNeoXrRenderer() : null;
+                        if (rayNeo != null) {
+                            rayNeo.requestRecenter();
+                        }
+                        break;
+                    }
+                    case KeyEvent.KEYCODE_LEFT_BRACKET:
+                    case KeyEvent.KEYCODE_MINUS: {
+                        RayNeoXrRenderer rayNeo = decoderRenderer != null ? decoderRenderer.getRayNeoXrRenderer() : null;
+                        if (rayNeo != null) {
+                            rayNeo.adjustWidth(-RayNeoXrRenderer.WIDTH_STEP_M);
+                        }
+                        break;
+                    }
+                    case KeyEvent.KEYCODE_RIGHT_BRACKET:
+                    case KeyEvent.KEYCODE_EQUALS: {
+                        RayNeoXrRenderer rayNeo = decoderRenderer != null ? decoderRenderer.getRayNeoXrRenderer() : null;
+                        if (rayNeo != null) {
+                            rayNeo.adjustWidth(+RayNeoXrRenderer.WIDTH_STEP_M);
+                        }
+                        break;
+                    }
+                    case KeyEvent.KEYCODE_DPAD_UP: {
+                        RayNeoXrRenderer rayNeo = decoderRenderer != null ? decoderRenderer.getRayNeoXrRenderer() : null;
+                        if (rayNeo != null) {
+                            rayNeo.adjustDistance(+RayNeoXrRenderer.DISTANCE_STEP_M);
+                        }
+                        break;
+                    }
+                    case KeyEvent.KEYCODE_DPAD_DOWN: {
+                        RayNeoXrRenderer rayNeo = decoderRenderer != null ? decoderRenderer.getRayNeoXrRenderer() : null;
+                        if (rayNeo != null) {
+                            rayNeo.adjustDistance(-RayNeoXrRenderer.DISTANCE_STEP_M);
+                        }
+                        break;
+                    }
+
                     default:
                         break;
                 }
@@ -1348,6 +1430,20 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                     specialKeyCode = androidKeyCode;
                     waitingForAllModifiersUp = true;
                     return true;
+
+                case KeyEvent.KEYCODE_R:
+                case KeyEvent.KEYCODE_LEFT_BRACKET:
+                case KeyEvent.KEYCODE_RIGHT_BRACKET:
+                case KeyEvent.KEYCODE_MINUS:
+                case KeyEvent.KEYCODE_EQUALS:
+                case KeyEvent.KEYCODE_DPAD_UP:
+                case KeyEvent.KEYCODE_DPAD_DOWN:
+                    if (decoderRenderer != null && decoderRenderer.getRayNeoXrRenderer() != null) {
+                        specialKeyCode = androidKeyCode;
+                        waitingForAllModifiersUp = true;
+                        return true;
+                    }
+                    return false;
 
                 default:
                     // This isn't a special combo that we consume on the client side
@@ -2586,6 +2682,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             UiHelper.notifyStreamConnecting(Game.this);
 
             decoderRenderer.setRenderTarget(holder);
+            decoderRenderer.setRenderSurfaceView(streamView);
             conn.start(new AndroidAudioRenderer(Game.this, prefConfig.enableAudioFx),
                     decoderRenderer, Game.this);
         }
@@ -2919,6 +3016,10 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         XrRenderer xrRenderer = decoderRenderer != null ? decoderRenderer.getXrRenderer() : null;
         if (xrRenderer != null) {
             xrRenderer.setOverlayText(text);
+        }
+        RayNeoXrRenderer rayNeo = decoderRenderer != null ? decoderRenderer.getRayNeoXrRenderer() : null;
+        if (rayNeo != null) {
+            rayNeo.setOverlayText(text);
         }
 
         runOnUiThread(new Runnable() {

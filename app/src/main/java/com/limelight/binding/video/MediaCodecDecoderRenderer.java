@@ -16,6 +16,7 @@ import org.jcodec.codecs.h264.io.model.VUIParameters;
 import com.limelight.BuildConfig;
 import com.limelight.LimeLog;
 import com.limelight.R;
+import com.limelight.binding.video.rayneo.RayNeoXrRenderer;
 import com.limelight.nvstream.av.video.VideoDecoderRenderer;
 import com.limelight.nvstream.jni.MoonBridge;
 import com.limelight.preferences.PreferenceConfiguration;
@@ -37,6 +38,7 @@ import android.util.Range;
 import android.view.Choreographer;
 import android.view.Surface;
 import android.view.SurfaceHolder;
+import android.view.SurfaceView;
 
 public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements Choreographer.FrameCallback {
 
@@ -72,8 +74,10 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
     private int initialWidth, initialHeight;
     private int videoFormat;
     private SurfaceHolder renderTarget;
+    private SurfaceView renderSurfaceView;
     private GlPassthroughRenderer glPassthrough;
     private XrRenderer xrRenderer;
+    private RayNeoXrRenderer rayNeoXrRenderer;
     private volatile boolean xrRendererStopped;
     private volatile boolean stopping;
     private CrashListener crashListener;
@@ -298,6 +302,10 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
         this.renderTarget = renderTarget;
     }
 
+    public void setRenderSurfaceView(SurfaceView surfaceView) {
+        this.renderSurfaceView = surfaceView;
+    }
+
     public MediaCodecDecoderRenderer(Activity activity, PreferenceConfiguration prefs,
                                      CrashListener crashListener, int consecutiveCrashCount,
                                      boolean meteredData, boolean requestedHdr,
@@ -516,6 +524,10 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
         return xrRenderer;
     }
 
+    public RayNeoXrRenderer getRayNeoXrRenderer() {
+        return rayNeoXrRenderer;
+    }
+
     // The connection starts on its own thread, so the activity can be gone by
     // the time the codec asks for a surface. A session created for a dead
     // activity never leaves IDLE, and since nothing tears it down it wedges
@@ -528,6 +540,9 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
             // since the codec may still be holding it.
             xrRenderer.prepareForStop();
         }
+        if (rayNeoXrRenderer != null) {
+            rayNeoXrRenderer.prepareForStop();
+        }
     }
 
     // Picks the surface the codec renders into. With the GL path enabled the
@@ -537,22 +552,42 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
     private Surface getRenderSurface() {
         if (prefs.enableVrMode && !xrRendererStopped
                 && !activity.isFinishing() && !activity.isDestroyed()) {
-            if (xrRenderer == null) {
-                XrRenderer renderer = new XrRenderer();
-                if (activity instanceof XrRenderer.InputListener) {
-                    // The activity owns the connection, so controller events
-                    // go back out through it
-                    renderer.setInputListener((XrRenderer.InputListener) activity);
+            if (BuildConfig.RAYNEO_BUILD) {
+                if (rayNeoXrRenderer == null) {
+                    RayNeoXrRenderer renderer = new RayNeoXrRenderer();
+                    if (activity instanceof XrRenderer.InputListener) {
+                        renderer.setInputListener((XrRenderer.InputListener) activity);
+                    }
+                    if (renderer.start(activity, renderTarget, renderSurfaceView,
+                            initialWidth, initialHeight, prefs)) {
+                        rayNeoXrRenderer = renderer;
+                    }
+                    else {
+                        LimeLog.warning("RayNeo XR renderer unavailable, falling back to flat rendering");
+                    }
                 }
-                if (renderer.start(activity, initialWidth, initialHeight, prefs)) {
-                    xrRenderer = renderer;
-                }
-                else {
-                    LimeLog.warning("XR renderer unavailable, falling back to flat rendering");
+                if (rayNeoXrRenderer != null) {
+                    return rayNeoXrRenderer.getInputSurface();
                 }
             }
-            if (xrRenderer != null) {
-                return xrRenderer.getInputSurface();
+            else {
+                if (xrRenderer == null) {
+                    XrRenderer renderer = new XrRenderer();
+                    if (activity instanceof XrRenderer.InputListener) {
+                        // The activity owns the connection, so controller events
+                        // go back out through it
+                        renderer.setInputListener((XrRenderer.InputListener) activity);
+                    }
+                    if (renderer.start(activity, initialWidth, initialHeight, prefs)) {
+                        xrRenderer = renderer;
+                    }
+                    else {
+                        LimeLog.warning("XR renderer unavailable, falling back to flat rendering");
+                    }
+                }
+                if (xrRenderer != null) {
+                    return xrRenderer.getInputSurface();
+                }
             }
         }
 
@@ -1315,6 +1350,9 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
         if (xrRenderer != null) {
             xrRenderer.prepareForStop();
         }
+        if (rayNeoXrRenderer != null) {
+            rayNeoXrRenderer.prepareForStop();
+        }
 
         // Halt the rendering thread
         if (rendererThread != null) {
@@ -1385,6 +1423,10 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
         if (xrRenderer != null) {
             xrRenderer.cleanup();
             xrRenderer = null;
+        }
+        if (rayNeoXrRenderer != null) {
+            rayNeoXrRenderer.cleanup();
+            rayNeoXrRenderer = null;
         }
     }
 

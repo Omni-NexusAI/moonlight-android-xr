@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- RayNeo X3 Pro OpenXR runtime package and standard OpenXR permissions -->
+    <queries>
+        <package android:name="com.rayneo.xr.runtime" />
+    </queries>
+
+    <uses-permission android:name="org.khronos.openxr.permission.OPENXR" />
+    <uses-permission android:name="org.khronos.openxr.permission.OPENXR_SYSTEM" />
+
+    <!-- Native library extraction (extractNativeLibs=true) is set via packaging.jniLibs.useLegacyPackaging in app/build.gradle -->
+    <application
+        android:label="@string/app_label_rayneo">
+        <!-- Marks the side-by-side build for the RayNeo glasses launcher -->
+        <meta-data
+            android:name="com.rayneo.mercury.app"
+            android:value="true" />
+    </application>
+</manifest>

@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.widget.Toast;
 
 import com.limelight.AppView;
+import com.limelight.BuildConfig;
 import com.limelight.Game;
 import com.limelight.R;
 import com.limelight.ShortcutTrampoline;
@@ -61,10 +62,12 @@ public class ServerHelper {
             // Launch the activity that carries the VR intent category so
             // headset shells start us immersive instead of as a panel
             intent.setComponent(new ComponentName(parent, "com.limelight.GameXR"));
-            intent.addCategory("com.oculus.intent.category.VR");
-            // Its own task, so tearing the 2d panels down below cannot take
-            // the stream with it
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            if (!BuildConfig.RAYNEO_BUILD) {
+                intent.addCategory("com.oculus.intent.category.VR");
+                // Its own task, so tearing the 2d panels down below cannot take
+                // the stream with it
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            }
         }
         intent.putExtra(Game.EXTRA_HOST, computer.activeAddress.address);
         intent.putExtra(Game.EXTRA_PORT, computer.activeAddress.port);
@@ -97,7 +100,8 @@ public class ServerHelper {
         // invites people to change settings mid stream and wait for something
         // to happen. Settings are read once at launch, so nothing would. The
         // stream is in its own task by then, so this only takes the panels.
-        boolean closePanels = PreferenceConfiguration.readPreferences(parent).enableVrMode;
+        boolean closePanels = PreferenceConfiguration.readPreferences(parent).enableVrMode
+                && !BuildConfig.RAYNEO_BUILD;
         if (closePanels) {
             // Tell the stream to put the PC list back when it ends, since we are
             // about to remove everything it would otherwise return to

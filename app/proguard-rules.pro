@@ -3,6 +3,11 @@
 
 # Our code
 -keep class com.limelight.binding.input.evdev.* {*;}
+-keep class com.limelight.binding.video.rayneo.** {*;}
+
+# RayNeo OpenXR ARDK client (invoked via RayNeoClientBridge and JNI)
+-keep class com.rayneo.xr.** {*;}
+-dontwarn com.rayneo.xr.**
 
 # Moonlight common
 -keep class com.limelight.nvstream.jni.* {*;}

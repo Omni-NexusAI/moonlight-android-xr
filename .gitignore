@@ -54,3 +54,8 @@ release-keystore-password.txt
 # app/src/main/assets/environments ship, so this is anchored to the root
 # rather than matching that folder as well.
 /Environments/
+
+# Proprietary RayNeo ARDK vendor binaries (never committed or redistributed)
+vendor/rayneo-sdk-*/*.aar
+vendor/rayneo-sdk-*/*.jar
+vendor/rayneo-sdk-*/*.so

@@ -1,3 +1,5 @@
+import java.security.MessageDigest
+
 apply plugin: 'com.android.application'
 
 // Signing details for the sideloaded release build, kept out of the repo.
@@ -10,10 +12,37 @@ if (signingPropsFile.exists()) {
 }
 def canSign = signingProps.containsKey('storePassword')
 
+// RayNeo X3 Pro OpenXR ARDK 1.1.2 vendor libraries (obtained directly from RayNeo;
+// never committed or redistributed). Path can be overridden via -PrayneoSdkDir=<path>.
+def rayneoSdkDirPath = project.findProperty('rayneoSdkDir') ?: 'vendor/rayneo-sdk-1.1.2'
+def rayneoSdkDir = rootProject.file(rayneoSdkDirPath)
+def rayneoVendorPins = [
+        'RayNeoSDK-client.aar'   : '7deab5b1754065106065a5eea1fdab9dbf58f75c7226c8a60bef737141f7b28f',
+        'RayNeoOpenXRLoader.aar' : '36c36d54603570fff2cc069f6c37c5398829990a082bdf204a12961febf76fab',
+]
+def rayneoVendorFiles = rayneoVendorPins.keySet().collect { new File(rayneoSdkDir, it) }
+def rayneoVendorPresent = rayneoVendorFiles.every { it.isFile() }
+
 android {
-    ndkVersion "27.0.12077973"
+    if (project.hasProperty('moonlightNdkPath')) {
+        def customNdkDir = file(project.property('moonlightNdkPath').toString())
+        ndkPath customNdkDir.absolutePath
+        def ndkPropsFile = new File(customNdkDir, 'source.properties')
+        if (ndkPropsFile.isFile()) {
+            def ndkProps = new Properties()
+            ndkPropsFile.withInputStream { ndkProps.load(it) }
+            if (ndkProps.getProperty('Pkg.Revision')) {
+                ndkVersion ndkProps.getProperty('Pkg.Revision').trim()
+            }
+        }
+    } else {
+        ndkVersion project.findProperty('moonlightNdkVersion')?.toString() ?: "27.0.12077973"
+    }
 
     compileSdk 34
+    if (project.hasProperty('moonlightBuildToolsVersion')) {
+        buildToolsVersion project.property('moonlightBuildToolsVersion').toString()
+    }
 
     namespace 'com.limelight'
 
@@ -40,6 +69,13 @@ android {
         noCompress 'tflite'
     }
 
+    packaging {
+        jniLibs {
+            // RayNeo SDK loads native libs from nativeLibraryDir, and Fire TV 3 also requires extracted libs
+            useLegacyPackaging = true
+        }
+    }
+
     productFlavors {
         root {
             // Android O has native mouse capture, so don't show the rooted
@@ -55,6 +91,7 @@ android {
             applicationId "com.gilleece.moonlightxr.root"
             dimension "root"
             buildConfigField "boolean", "ROOT_BUILD", "true"
+            buildConfigField "boolean", "RAYNEO_BUILD", "false"
         }
 
         nonRoot {
@@ -67,6 +104,28 @@ android {
             applicationId "com.gilleece.moonlightxr"
             dimension "root"
             buildConfigField "boolean", "ROOT_BUILD", "false"
+            buildConfigField "boolean", "RAYNEO_BUILD", "false"
+        }
+
+        rayneo {
+            // Side-by-side AR desktop client targeting RayNeo X3 Pro (Android 12, runtime 1.1.7.9).
+            // Installs alongside existing Moonlight / Moonlight XR builds with its own applicationId.
+            minSdk 30
+
+            ndk {
+                abiFilters 'arm64-v8a'
+            }
+
+            externalNativeBuild {
+                ndkBuild {
+                    arguments "PRODUCT_FLAVOR=rayneo"
+                }
+            }
+
+            applicationId "com.gilleece.moonlightxr.rayneo"
+            dimension "root"
+            buildConfigField "boolean", "ROOT_BUILD", "false"
+            buildConfigField "boolean", "RAYNEO_BUILD", "true"
         }
     }
 
@@ -113,6 +172,7 @@ android {
             applicationIdSuffix ".debug"
             resValue "string", "app_label", "Moonlight XR (Debug)"
             resValue "string", "app_label_root", "Moonlight XR (Root Debug)"
+            resValue "string", "app_label_rayneo", "Moonlight RayNeo (Debug)"
 
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
@@ -122,6 +182,7 @@ android {
             // suffix upstream asks forks to keep is no longer needed.
             resValue "string", "app_label", "Moonlight XR"
             resValue "string", "app_label_root", "Moonlight XR (Root)"
+            resValue "string", "app_label_rayneo", "Moonlight RayNeo"
 
             if (canSign) {
                 signingConfig signingConfigs.release
@@ -139,9 +200,53 @@ android {
     }
 }
 
+tasks.register('verifyRayNeoVendorAars') {
+    description = 'Verifies presence and SHA-256 digests of RayNeo OpenXR ARDK 1.1.2 AARs before packaging a RayNeo APK.'
+    doLast {
+        rayneoVendorPins.each { fileName, expectedSha ->
+            File target = new File(rayneoSdkDir, fileName)
+            if (!target.isFile()) {
+                throw new GradleException(
+                        "Missing required vendor dependency: ${target.absolutePath}\n" +
+                        "Place RayNeo OpenXR ARDK 1.1.2 Android AARs (RayNeoSDK-client.aar and RayNeoOpenXRLoader.aar) " +
+                        "from OXR/Runtime/Plugins/Android/ into ${rayneoSdkDir.absolutePath} " +
+                        "(or pass -PrayneoSdkDir=<path>). See vendor/rayneo-sdk-1.1.2/README.md.")
+            }
+            MessageDigest md = MessageDigest.getInstance('SHA-256')
+            target.withInputStream { is ->
+                byte[] buf = new byte[8192]
+                int n
+                while ((n = is.read(buf)) > 0) {
+                    md.update(buf, 0, n)
+                }
+            }
+            String actualSha = md.digest().collect { String.format('%02x', it) }.join('')
+            if (actualSha != expectedSha) {
+                throw new GradleException(
+                        "SHA-256 mismatch for ${target.absolutePath}\n" +
+                        "Expected (RayNeo ARDK 1.1.2): ${expectedSha}\n" +
+                        "Actual:                       ${actualSha}")
+            }
+        }
+    }
+}
+
+// Enforce vendor AAR verification before packaging/assembling any RayNeo APK or bundle,
+// while still allowing local Java/NDK compilation and host unit tests without proprietary binaries.
+tasks.matching { it.name in ['packageRayneoDebug', 'packageRayneoRelease', 'assembleRayneoDebug', 'assembleRayneoRelease', 'bundleRayneoDebug', 'bundleRayneoRelease'] }.configureEach {
+    dependsOn tasks.named('verifyRayNeoVendorAars')
+}
+
 dependencies {
-    // Khronos OpenXR loader, Apache 2.0
-    implementation 'org.khronos.openxr:openxr_loader_for_android:1.1.49'
+    // Khronos OpenXR loader, Apache 2.0 (Quest / Pico / standard OpenXR flavors only;
+    // the rayneo flavor ships RayNeo's vendor libopenxr_loader.so from RayNeoOpenXRLoader.aar).
+    rootImplementation 'org.khronos.openxr:openxr_loader_for_android:1.1.49'
+    nonRootImplementation 'org.khronos.openxr:openxr_loader_for_android:1.1.49'
+
+    if (rayneoVendorPresent) {
+        rayneoImplementation files(rayneoVendorFiles)
+    }
+
     // LiteRT runtime and GPU delegate, Apache 2.0
     implementation 'com.google.ai.edge.litert:litert:1.4.2'
     implementation 'com.google.ai.edge.litert:litert-gpu:1.4.2'
@@ -151,4 +256,6 @@ dependencies {
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     implementation 'org.jmdns:jmdns:3.5.9'
     implementation 'com.github.cgutman:ShieldControllerExtensions:1.0.1'
+
+    testImplementation 'junit:junit:4.13.2'
 }
